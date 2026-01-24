@@ -16,7 +16,7 @@ class MainApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      scrollBehavior: MaterialScrollBehavior().copyWith(
+      scrollBehavior: const MaterialScrollBehavior().copyWith(
         dragDevices: {
           PointerDeviceKind.mouse,
           PointerDeviceKind.touch,
@@ -38,77 +38,128 @@ class Home extends StatefulWidget {
 
 class _HomeState extends State<Home> {
   late String baseUrl;
-  late Future<List> futureBarang;
+  late Future<void> futureLoad;
 
-  Future<List> inisialisasiDanLoad() async {
+  List dataAsli = [];
+  List dataTampil = [];
+
+  int? sortColumnIndex;
+  bool sortAscending = true;
+
+  final searchCtrl = TextEditingController();
+
+  Future<void> loadData() async {
     ip = await getIp();
-    baseUrl = "http://$ip/barang/barang.php";
-    return tampilBarang();
-  }
+    baseUrl = "http://$ip/barang/barang.php"; // sesuaikan kalau port beda
 
-  Future<List> tampilBarang() async {
     final response = await http.post(
       Uri.parse(baseUrl),
       body: {'aksi': 'tampil'},
     );
 
     if (response.statusCode != 200) {
-      throw Exception("HTTP ${response.statusCode}");
+      throw Exception("Gagal koneksi: HTTP ${response.statusCode}");
     }
 
     final decoded = jsonDecode(response.body);
     if (decoded is! List) {
-      throw Exception("Format JSON salah");
+      throw Exception("Format data salah (bukan list)");
     }
 
-    return decoded;
+    setState(() {
+      dataAsli = List.from(decoded);
+      dataTampil = List.from(decoded);
+      filterData(searchCtrl.text);
+    });
   }
 
   @override
   void initState() {
     super.initState();
-    futureBarang = inisialisasiDanLoad();
+    futureLoad = loadData();
+    searchCtrl.addListener(() {
+      filterData(searchCtrl.text);
+    });
+  }
+
+  void filterData(String query) {
+    final q = query.toLowerCase().trim();
+    setState(() {
+      if (q.isEmpty) {
+        dataTampil = List.from(dataAsli);
+      } else {
+        dataTampil = dataAsli.where((b) {
+          final kd = (b['kdbrg'] ?? '').toString().toLowerCase();
+          final nm = (b['nmbrg'] ?? '').toString().toLowerCase();
+          return kd.contains(q) || nm.contains(q);
+        }).toList();
+      }
+    });
+  }
+
+  void sortData(String field, int columnIndex) {
+    setState(() {
+      if (sortColumnIndex == columnIndex) {
+        sortAscending = !sortAscending;
+      } else {
+        sortAscending = true;
+        sortColumnIndex = columnIndex;
+      }
+
+      dataTampil.sort((a, b) {
+        final v1 = (a[field] ?? '').toString();
+        final v2 = (b[field] ?? '').toString();
+        final cmp = v1.compareTo(v2);
+        return sortAscending ? cmp : -cmp;
+      });
+    });
   }
 
   Future<void> hapusBarang(String kdbrg, String nama) async {
-    final konfirmasi = await showDialog<bool>(
+    final confirmed = await showDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
+      builder: (context) => AlertDialog(
         title: const Text("Konfirmasi Hapus"),
-        content: Text("Yakin ingin menghapus $nama?"),
+        content: Text("Yakin hapus \"$nama\"?"),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
             child: const Text("Batal"),
           ),
-          ElevatedButton(
+          TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text("Hapus"),
+            child: const Text("Hapus", style: TextStyle(color: Colors.red)),
           ),
         ],
       ),
     );
 
-    if (konfirmasi == true) {
-      final response = await http.post(
-        Uri.parse(baseUrl),
-        body: {'aksi': 'hapus', 'kdbrg': kdbrg},
-      );
+    if (confirmed == true) {
+      try {
+        final response = await http.post(
+          Uri.parse(baseUrl),
+          body: {'aksi': 'hapus', 'kdbrg': kdbrg},
+        );
 
-      if (response.statusCode == 200) {
-        final res = jsonDecode(response.body);
-        if (res['status'] == 'ok') {
-          setState(() {
-            futureBarang = inisialisasiDanLoad();
-          });
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text("Berhasil hapus $nama")),
-          );
-        } else {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text("Gagal hapus barang")),
-          );
+        if (response.statusCode == 200) {
+          final res = jsonDecode(response.body);
+          if (res['status'] == 'ok') {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text("Berhasil hapus $nama")),
+            );
+            setState(() {
+              futureLoad = loadData();
+            });
+          } else {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text("Gagal: ${res['message'] ?? 'Unknown error'}")),
+            );
+          }
         }
+      } catch (e) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text("Error: $e")),
+        );
       }
     }
   }
@@ -123,144 +174,203 @@ class _HomeState extends State<Home> {
         actions: [
           IconButton(
             icon: const Icon(Icons.add),
-            tooltip: "Tambah Barang",
             onPressed: () async {
               final result = await Navigator.push(
                 context,
                 MaterialPageRoute(builder: (_) => const EntriBarang()),
               );
-
-              if (result != null) {
-                setState(() {
-                  futureBarang = inisialisasiDanLoad();
-                });
+              if (result == true) {
+                setState(() => futureLoad = loadData());
               }
             },
+            tooltip: 'Tambah',
           ),
           IconButton(
             icon: const Icon(Icons.print),
-            tooltip: "Cetak",
             onPressed: () {
               Navigator.push(
                 context,
                 MaterialPageRoute(builder: (_) => const CetakBarang()),
               );
             },
+            tooltip: 'Cetak',
           ),
           IconButton(
             icon: const Icon(Icons.refresh),
-            tooltip: "Refresh",
             onPressed: () {
-              setState(() {
-                futureBarang = inisialisasiDanLoad();
-              });
+              setState(() => futureLoad = loadData());
             },
+            tooltip: 'Refresh',
           ),
         ],
       ),
-      body: Center(
-        child: FutureBuilder<List>(
-          future: futureBarang,
-          builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
-              return const CircularProgressIndicator();
-            }
-
-            if (snapshot.hasError) {
-              return Text("Error: ${snapshot.error}");
-            }
-
-            final data = snapshot.data!;
-            if (data.isEmpty) {
-              return const Text("Belum ada data barang");
-            }
-
-            return InteractiveViewer(
-              constrained: false,
-              scaleEnabled: false,
-              child: SizedBox(
-                width: MediaQuery.of(context).size.width,
-                child: DataTable(
-                  dataRowMaxHeight: 90,
-                  headingTextStyle: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                  ),
-                  columns: const [
-                    DataColumn(label: Center(child: Text("Foto"))),
-                    DataColumn(label: Center(child: Text("Kode"))),
-                    DataColumn(label: Center(child: Text("Nama"))),
-                    DataColumn(label: Center(child: Text("Satuan"))),
-                    DataColumn(label: Center(child: Text("Harga"))),
-                    DataColumn(label: Center(child: Text("Aksi"))),
-                  ],
-                  rows: data.map((b) {
-                    final foto = (b['foto'] ?? '').toString().trim();
-                    return DataRow(
-                      cells: [
-                        DataCell(
-                          Center(
-                            child: SizedBox(
-                              width: 60,
-                              height: 75,
-                              child: Image.network(
-                                foto.isNotEmpty
-                                    ? "http://$ip/barang/foto/$foto"
-                                    : "",
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) =>
-                                    const Icon(Icons.image, size: 40),
-                              ),
-                            ),
-                          ),
-                        ),
-                        DataCell(Center(child: Text(b['kdbrg'].toString()))),
-                        DataCell(Center(child: Text(b['nmbrg'].toString()))),
-                        DataCell(Center(child: Text(b['satuan'].toString()))),
-                        DataCell(
-                          Center(child: Text("Rp${b['harga']}")),
-                        ),
-                        DataCell(
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              IconButton(
-                                icon: const Icon(Icons.edit, color: Colors.blue),
-                                tooltip: "Edit",
-                                onPressed: () async {
-                                  final result = await Navigator.push(
-                                    context,
-                                    MaterialPageRoute(
-                                      builder: (_) => EntriBarang(
-                                        kodeBarang: b['kdbrg'],
-                                      ),
-                                    ),
-                                  );
-
-                                  if (result != null) {
-                                    setState(() {
-                                      futureBarang = inisialisasiDanLoad();
-                                    });
-                                  }
-                                },
-                              ),
-                              IconButton(
-                                icon: const Icon(Icons.delete, color: Colors.red),
-                                tooltip: "Hapus",
-                                onPressed: () =>
-                                    hapusBarang(b['kdbrg'], b['nmbrg']),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    );
-                  }).toList(),
+      body: Padding(
+        padding: const EdgeInsets.all(16.0),
+        child: Column(
+          children: [
+            TextField(
+              controller: searchCtrl,
+              decoration: InputDecoration(
+                hintText: "Cari kode atau nama barang...",
+                prefixIcon: const Icon(Icons.search),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
                 ),
+                filled: true,
+                fillColor: Colors.grey[100],
               ),
-            );
-          },
+            ),
+            const SizedBox(height: 16),
+            Expanded(
+              child: FutureBuilder<void>(
+                future: futureLoad,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState == ConnectionState.waiting) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+
+                  if (snapshot.hasError) {
+                    return Center(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text("Error: ${snapshot.error}"),
+                          const SizedBox(height: 16),
+                          ElevatedButton(
+                            onPressed: () => setState(() => futureLoad = loadData()),
+                            child: const Text("Coba Lagi"),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
+
+                  if (dataTampil.isEmpty) {
+                    return const Center(child: Text("Tidak ada data barang"));
+                  }
+
+                  return LayoutBuilder(
+                    builder: (context, constraints) {
+                      return SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            minWidth: constraints.maxWidth,
+                          ),
+                          child: DataTable(
+                            sortColumnIndex: sortColumnIndex,
+                            sortAscending: sortAscending,
+                            headingRowColor: WidgetStatePropertyAll(Colors.grey[200]),
+                            dataRowHeight: 90,
+                            columnSpacing: 20,
+                            columns: [
+                              const DataColumn(label: Text("Foto")),
+                              DataColumn(
+                                label: const Text("Kode"),
+                                onSort: (_, __) => sortData('kdbrg', 1),
+                              ),
+                              DataColumn(
+                                label: const Text("Nama"),
+                                onSort: (_, __) => sortData('nmbrg', 2),
+                              ),
+                              const DataColumn(label: Text("Satuan")),
+                              DataColumn(
+                                label: const Text("Harga"),
+                                numeric: true,
+                                onSort: (_, __) => sortData('harga', 4),
+                              ),
+                              const DataColumn(label: Text("Aksi")),
+                            ],
+                            rows: dataTampil.map((b) {
+                              final foto = (b['foto'] ?? '').toString().trim();
+                              final fotoUrl = foto.isNotEmpty
+                                  ? "http://$ip/barang/foto/$foto"
+                                  : null;
+
+                              return DataRow(cells: [
+                                DataCell(
+                                  SizedBox(
+                                    width: 80,
+                                    height: 80,
+                                    child: fotoUrl != null
+                                        ? Image.network(
+                                            fotoUrl,
+                                            fit: BoxFit.cover,
+                                            loadingBuilder: (context, child, progress) {
+                                              if (progress == null) return child;
+                                              return const Center(
+                                                child: CircularProgressIndicator(strokeWidth: 2),
+                                              );
+                                            },
+                                            errorBuilder: (_, __, ___) => const Icon(
+                                              Icons.broken_image_outlined,
+                                              size: 50,
+                                              color: Colors.grey,
+                                            ),
+                                          )
+                                        : const Icon(
+                                            Icons.image_not_supported,
+                                            size: 50,
+                                            color: Colors.grey,
+                                          ),
+                                  ),
+                                ),
+                                DataCell(Text(b['kdbrg'] ?? '-')),
+                                DataCell(Text(b['nmbrg'] ?? '-')),
+                                DataCell(Text(b['satuan'] ?? '-')),
+                                DataCell(Text(
+                                  b['harga'] != null ? "Rp ${b['harga']}" : "-",
+                                  style: const TextStyle(fontWeight: FontWeight.w600),
+                                )),
+                                DataCell(
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      IconButton(
+                                        icon: const Icon(Icons.edit, color: Colors.blue),
+                                        onPressed: () async {
+                                          final result = await Navigator.push(
+                                            context,
+                                            MaterialPageRoute(
+                                              builder: (_) => EntriBarang(kodeBarang: b['kdbrg']),
+                                            ),
+                                          );
+                                          if (result == true) {
+                                            setState(() => futureLoad = loadData());
+                                          }
+                                        },
+                                        tooltip: 'Edit',
+                                      ),
+                                      IconButton(
+                                        icon: const Icon(Icons.delete, color: Colors.red),
+                                        onPressed: () => hapusBarang(
+                                          b['kdbrg'],
+                                          b['nmbrg'] ?? 'barang ini',
+                                        ),
+                                        tooltip: 'Hapus',
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ]);
+                            }).toList(),
+                          ),
+                        ),
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
         ),
       ),
     );
+  }
+
+  @override
+  void dispose() {
+    searchCtrl.dispose();
+    super.dispose();
   }
 }

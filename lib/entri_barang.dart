@@ -89,7 +89,7 @@ class _EntriBarangState extends State<EntriBarang> {
 
     try {
       final response = await http.post(
-        Uri.parse("http://$ip/barang/barang.php"),
+        Uri.parse("http://localhost/barang/barang.php"),
         body: {
           "aksi": "simpan",
           "kdbrg": kdCtrl.text.trim(),
